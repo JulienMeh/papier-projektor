@@ -1,0 +1,517 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1,user-scalable=no">
+<title>Papier-Projektor</title>
+<meta name="claude:search" content="Kamera-Zeichenhilfe: Ein Bild wird per Handykamera halbtransparent auf ein Blatt Papier projiziert und bleibt beim Bewegen des Handys am Papier haften. Man erfasst das Papier, wählt ein Foto und zeichnet es nach. Ähnlich wie AR-Zeichen-Apps.">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:#0e0f12;color:#eef0f4;font:16px/1.4 -apple-system,system-ui,sans-serif;overflow:hidden;touch-action:manipulation}
+button,select,.btn{font:inherit;color:inherit;background:#23262d;border:1px solid #3a3e48;border-radius:12px;padding:10px 14px;cursor:pointer}
+button.primary,.btn.primary{background:#3b82f6;border-color:#3b82f6;color:#fff;font-weight:600}
+button:disabled{opacity:.4}
+.btn{display:inline-block}
+#setup{position:absolute;inset:0;padding:max(20px,env(safe-area-inset-top)) 20px 20px;overflow:auto;max-width:520px;margin:0 auto}
+#setup h1{font-size:26px;margin:8px 0}
+#setup p{color:#a9afbb;margin:6px 0 16px}
+.row{display:flex;gap:10px;align-items:center;margin:14px 0;flex-wrap:wrap}
+#thumb{max-width:100%;max-height:160px;border-radius:10px;display:none;margin-top:8px}
+#cam{position:absolute;inset:0;display:flex;align-items:center;justify-content:center}
+#frame{position:relative;overflow:hidden;background:#000;touch-action:none}
+#frame video{position:absolute;inset:0;width:100%;height:100%;display:block}
+#ov{position:absolute;left:0;top:0;transform-origin:0 0;pointer-events:none;max-width:none;will-change:transform;display:none}
+#svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.handle{position:absolute;width:44px;height:44px;margin:-22px 0 0 -22px;border-radius:50%;border:3px solid #3b82f6;background:rgba(59,130,246,.18);touch-action:none;display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:700;color:#fff}
+.handle:first-child{border-color:#facc15}
+#top{position:absolute;left:0;right:0;top:0;padding:max(10px,env(safe-area-inset-top)) 12px 8px;display:flex;gap:8px;align-items:center;justify-content:space-between;pointer-events:none;z-index:5}
+#status{background:rgba(14,15,18,.72);padding:6px 12px;border-radius:999px;font-size:14px;backdrop-filter:blur(6px)}
+#status.ok{color:#86efac}#status.warn{color:#fbbf24}#status.bad{color:#fca5a5}
+.panel{position:absolute;left:0;right:0;bottom:0;background:rgba(14,15,18,.9);backdrop-filter:blur(10px);padding:12px 14px max(12px,env(safe-area-inset-bottom));border-radius:18px 18px 0 0;z-index:6;max-height:46vh;overflow:auto}
+.panel p{margin:0 0 10px;font-size:14px;color:#c4c9d4}
+.panel .row{margin:8px 0}
+.panel label{display:flex;align-items:center;gap:10px;font-size:14px;margin:6px 0}
+.panel label span{width:104px;flex:none;color:#a9afbb}
+.panel input[type=range]{flex:1;min-width:0}
+.mini{padding:7px 11px;font-size:14px}
+.on{background:#1d4ed8;border-color:#3b82f6}
+[hidden]{display:none!important}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<section id="setup">
+  <h1>Papier-Projektor</h1>
+  <p>Projiziert dein Bild per Kamera auf ein Blatt Papier. Beim Bewegen des iPhones bleibt das Bild am Papier haften, du kannst also nah heran- und wieder wegfahren.</p>
+  <div class="row">
+    <label class="btn primary" for="file">1. Bild wählen</label>
+    <input type="file" id="file" accept="image/*" hidden>
+  </div>
+  <img id="thumb" alt="Vorschau">
+  <div class="row">
+    <span>2. Papierformat</span>
+    <select id="fmt">
+      <option value="A4" selected>A4 (210 × 297)</option>
+      <option value="A5">A5 (148 × 210)</option>
+      <option value="A3">A3 (297 × 420)</option>
+      <option value="A2">A2 (420 × 594)</option>
+      <option value="Letter">Letter (216 × 279)</option>
+      <option value="auto">Automatisch (nur Seitenverhältnis)</option>
+    </select>
+  </div>
+  <div class="row"><button id="start" class="primary" disabled>3. Kamera starten</button></div>
+  <p id="cvstat">Bildverarbeitung lädt (ca. 10 MB) …</p>
+  <p>Tipp: Das Blatt auf einen Untergrund mit Struktur legen (Holz, Stoff, Tischplatte). Das macht das Tracking stabiler als ein einfarbiger Untergrund. Das iPhone am besten in einem Stativ oder Ständer fixieren.</p>
+</section>
+
+<section id="cam" hidden>
+  <div id="frame">
+    <video id="video" playsinline muted autoplay></video>
+    <img id="ov" alt="">
+    <svg id="svg" xmlns="http://www.w3.org/2000/svg"><polygon id="poly" fill="none" stroke="#facc15" stroke-width="2" vector-effect="non-scaling-stroke"/></svg>
+    <div id="handles"></div>
+  </div>
+  <div id="top"><span id="status">…</span></div>
+
+  <div class="panel" id="panelCap">
+    <p>Halte das iPhone über das Blatt. Die Ecken werden automatisch erkannt. Du kannst sie auch mit dem Finger ziehen. Die gelbe Ecke ist oben links im Bild.</p>
+    <div class="row">
+      <button id="btnConfirm" class="primary">Papier übernehmen</button>
+      <button id="btnRot" class="mini">Bild 90° drehen</button>
+      <button id="btnAuto" class="mini">Auto-Erkennung</button>
+    </div>
+  </div>
+
+  <div class="panel" id="panelDraw" hidden>
+    <div class="row" style="margin-top:0">
+      <button id="btnToggle" class="mini">Regler ▾</button>
+      <button id="btnMove" class="mini">Bild verschieben</button>
+      <button id="btnRecap" class="mini">Papier neu erfassen</button>
+    </div>
+    <div id="ctrls">
+      <label><span>Deckkraft <b id="opv">50 %</b></span><input type="range" id="sOp" min="0" max="100" value="50"></label>
+      <label><span>Größe</span><input type="range" id="sSize" min="10" max="300" value="100"></label>
+      <label><span>Drehung</span><input type="range" id="sRot" min="-180" max="180" value="0"></label>
+      <div class="row">
+        <button id="btnMode" class="mini">Ansicht: Original</button>
+        <button id="btnOutline" class="mini on">Papierrahmen an</button>
+        <button id="btnReset" class="mini">Bild zurücksetzen</button>
+        <button id="btnImg" class="mini">Anderes Bild</button>
+      </div>
+      <label id="rowDetail" hidden><span>Detailgrad</span><input type="range" id="sDetail" min="1" max="100" value="55"></label>
+    </div>
+  </div>
+</section>
+
+<canvas id="proc" hidden></canvas>
+<input type="file" id="file2" accept="image/*" hidden>
+
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const PAPERS = {A5:[148,210], A4:[210,297], A3:[297,420], A2:[420,594], Letter:[216,279]};
+const PW = 640;                 // Verarbeitungsbreite in px
+let PH = 360;
+
+/* ---------- OpenCV laden ---------- */
+const CV_SRC = [
+  'https://docs.opencv.org/4.8.0/opencv.js',
+  'https://docs.opencv.org/4.9.0/opencv.js',
+  'https://cdn.jsdelivr.net/npm/@techstark/opencv-js@4.9.0-release.3/dist/opencv.js'
+];
+let cvReady = false, cvThenHooked = false;
+function loadCV(i){
+  if (i >= CV_SRC.length){ $('cvstat').textContent = 'Bildverarbeitung konnte nicht geladen werden. Bitte Internet prüfen und Seite neu laden.'; return; }
+  const s = document.createElement('script');
+  s.src = CV_SRC[i]; s.async = true;
+  s.onerror = () => loadCV(i + 1);
+  document.head.appendChild(s);
+}
+function pollCV(){
+  try{
+    if (window.cv && cv.Mat && cv.getPerspectiveTransform && cv.calcOpticalFlowPyrLK){
+      cvReady = true; $('cvstat').textContent = 'Bildverarbeitung bereit ✓'; updateStart(); return;
+    }
+    if (window.cv && typeof cv.then === 'function' && !cvThenHooked){
+      cvThenHooked = true; cv.then(m => { window.cv = m; });
+    }
+  }catch(e){}
+  setTimeout(pollCV, 250);
+}
+loadCV(0); pollCV();
+
+/* ---------- Mathe (3x3, zeilenweise) ---------- */
+const mul3 = (A,B) => { const C = new Array(9);
+  for (let r=0;r<3;r++) for (let c=0;c<3;c++) C[r*3+c] = A[r*3]*B[c] + A[r*3+1]*B[3+c] + A[r*3+2]*B[6+c];
+  return C; };
+const inv3 = m => { const [a,b,c,d,e,f,g,h,i] = m;
+  const A = e*i-f*h, B = -(d*i-f*g), C = d*h-e*g, det = a*A + b*B + c*C;
+  if (Math.abs(det) < 1e-12) return null; const D = 1/det;
+  return [A*D, -(b*i-c*h)*D, (b*f-c*e)*D, B*D, (a*i-c*g)*D, -(a*f-c*d)*D, C*D, -(a*h-b*g)*D, (a*e-b*d)*D]; };
+const applyH = (H,x,y) => { const w = H[6]*x + H[7]*y + H[8]; return [(H[0]*x+H[1]*y+H[2])/w, (H[3]*x+H[4]*y+H[5])/w]; };
+const dist = (a,b) => Math.hypot(a[0]-b[0], a[1]-b[1]);
+
+/* ---------- Zustand ---------- */
+const S = {
+  mode: 'setup', iw: 0, ih: 0, srcCanvas: null, origURL: '', lineURL: '', lineMode: false, detail: 55,
+  fmt: 'A4', paperW: 210, paperH: 297,
+  quad: null, rotIdx: 0, manual: false, H: null,
+  imgT: {cx: 105, cy: 148.5, scale: 1, rot: 0}, sizePct: 100, opacity: .5,
+  pts: [], prevGray: null, needSeed: false, lost: false, frame: 0,
+  showOutline: true, moveMode: false, frameW: 1, frameH: 1
+};
+let stream = null, running = false;
+const video = $('video'), frameEl = $('frame'), ov = $('ov'), proc = $('proc');
+const pctx = proc.getContext('2d', {willReadFrequently: true});
+
+/* ---------- Bild laden ---------- */
+function loadImageFile(f){
+  if (!f) return;
+  const url = URL.createObjectURL(f), im = new Image();
+  im.onload = () => {
+    const sc = Math.min(1, 1600 / Math.max(im.naturalWidth, im.naturalHeight));
+    const c = document.createElement('canvas');
+    c.width = Math.round(im.naturalWidth * sc); c.height = Math.round(im.naturalHeight * sc);
+    c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
+    S.srcCanvas = c; S.iw = c.width; S.ih = c.height;
+    S.origURL = c.toDataURL('image/jpeg', .92); S.lineURL = '';
+    $('thumb').src = S.origURL; $('thumb').style.display = 'block';
+    URL.revokeObjectURL(url);
+    resetImageTransform(); setImgSrc(); updateStart();
+    if (S.mode === 'draw' || S.mode === 'capture') render();
+  };
+  im.onerror = () => alert('Bild konnte nicht geladen werden.');
+  im.src = url;
+}
+$('file').onchange = e => loadImageFile(e.target.files[0]);
+$('file2').onchange = e => loadImageFile(e.target.files[0]);
+function updateStart(){ $('start').disabled = !(cvReady && S.srcCanvas); }
+
+function setImgSrc(){
+  const url = (S.lineMode && S.lineURL) ? S.lineURL : S.origURL;
+  if (!url) return;
+  ov.src = url; ov.style.width = S.iw + 'px'; ov.style.height = S.ih + 'px';
+}
+function makeLines(){
+  if (!S.srcCanvas || !cvReady) return;
+  const src = cv.imread(S.srcCanvas), g = new cv.Mat(), ed = new cv.Mat(), k = cv.Mat.ones(2, 2, cv.CV_8U);
+  cv.cvtColor(src, g, cv.COLOR_RGBA2GRAY);
+  cv.GaussianBlur(g, g, new cv.Size(5,5), 0);
+  const lo = Math.max(8, 165 - S.detail * 1.45);
+  cv.Canny(g, ed, lo, lo * 2.5); cv.dilate(ed, ed, k);
+  const w = ed.cols, h = ed.rows, out = new Uint8ClampedArray(w*h*4), e = ed.data;
+  for (let i=0;i<e.length;i++){ const o = i*4; out[o]=20; out[o+1]=60; out[o+2]=255; out[o+3]= e[i] ? 255 : 0; }
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  c.getContext('2d').putImageData(new ImageData(out, w, h), 0, 0);
+  S.lineURL = c.toDataURL('image/png');
+  src.delete(); g.delete(); ed.delete(); k.delete();
+  setImgSrc();
+}
+
+function resetImageTransform(){
+  S.sizePct = 100; S.imgT.rot = 0; S.imgT.cx = S.paperW / 2; S.imgT.cy = S.paperH / 2;
+  fitScale(); $('sSize').value = 100; $('sRot').value = 0;
+}
+function fitScale(){ S.fit = S.iw ? Math.min(S.paperW / S.iw, S.paperH / S.ih) : 1; S.imgT.scale = S.fit * S.sizePct / 100; }
+
+/* ---------- Kamera ---------- */
+$('start').onclick = async () => {
+  S.fmt = $('fmt').value;
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.isSecureContext){
+    alert('Kamera nicht verfügbar: Die Seite muss in Safari über eine https-Adresse geöffnet werden (nicht als lokale Datei, nicht in einer Vorschau oder in einem anderen Programm).'); return;
+  }
+  const tries = [
+    {video: {facingMode: {ideal: 'environment'}, width: {ideal: 1280}, height: {ideal: 720}}, audio: false},
+    {video: {facingMode: 'environment'}, audio: false},
+    {video: true, audio: false}
+  ];
+  let lastErr = null; stream = null;
+  for (const c of tries){
+    try{ stream = await navigator.mediaDevices.getUserMedia(c); break; }catch(err){ lastErr = err; if (err.name === 'NotAllowedError' || err.name === 'SecurityError') break; }
+  }
+  if (!stream){
+    const n = lastErr && lastErr.name;
+    alert(n === 'NotAllowedError'
+      ? 'Kamerazugriff wurde nicht erlaubt. iPhone: Einstellungen > Apps > Safari > Kamera auf „Fragen" oder „Erlauben" stellen, dann Seite neu laden und die Abfrage bestätigen.'
+      : 'Kamera konnte nicht gestartet werden (' + (n || 'unbekannt') + '). Läuft die Kamera in einer anderen App? Seite neu laden und erneut versuchen.');
+    return;
+  }
+  video.srcObject = stream; await video.play().catch(()=>{});
+  if (!video.videoWidth) await new Promise(r => video.onloadedmetadata = r);
+  PH = Math.round(PW * video.videoHeight / video.videoWidth);
+  proc.width = PW; proc.height = PH;
+  $('svg').setAttribute('viewBox', `0 0 ${PW} ${PH}`);
+  $('setup').hidden = true; $('cam').hidden = false;
+  try{ navigator.wakeLock && navigator.wakeLock.request('screen').catch(()=>{}); }catch(e){}
+  layout(); addEventListener('resize', layout);
+  S.mode = 'capture'; S.quad = null; S.manual = false; S.rotIdx = 0; S.frame = 0;
+  setPanels(); makeHandles(); running = true; schedule();
+};
+function layout(){
+  const iw = innerWidth, ih = innerHeight, vw = video.videoWidth || 16, vh = video.videoHeight || 9;
+  const k = Math.min(iw / vw, ih / vh);
+  S.frameW = Math.round(vw * k); S.frameH = Math.round(vh * k);
+  frameEl.style.width = S.frameW + 'px'; frameEl.style.height = S.frameH + 'px';
+  render();
+}
+function schedule(){
+  if (!running) return;
+  if (video.requestVideoFrameCallback) video.requestVideoFrameCallback(tick); else requestAnimationFrame(tick);
+}
+function grabGray(){
+  pctx.drawImage(video, 0, 0, PW, PH);
+  const id = pctx.getImageData(0, 0, PW, PH), rgba = cv.matFromImageData(id), g = new cv.Mat();
+  cv.cvtColor(rgba, g, cv.COLOR_RGBA2GRAY); rgba.delete(); return g;
+}
+function tick(){
+  if (!running) return;
+  try{
+    if (video.readyState >= 2){
+      const gray = grabGray(); S.frame++;
+      if (S.mode === 'capture'){ captureStep(gray); gray.delete(); }
+      else if (S.mode === 'draw'){ trackStep(gray); }
+      else gray.delete();
+      render();
+    }
+  }catch(err){ console.error(err); setStatus('Fehler: ' + err.message, 'bad'); }
+  schedule();
+}
+
+/* ---------- Papier erkennen ---------- */
+function orderQuad(p){
+  const s = p.map(a => a[0]+a[1]), d = p.map(a => a[0]-a[1]);
+  const tl = p[s.indexOf(Math.min(...s))], br = p[s.indexOf(Math.max(...s))];
+  const tr = p[d.indexOf(Math.max(...d))], bl = p[d.indexOf(Math.min(...d))];
+  return [tl, tr, br, bl];
+}
+function detectPaper(gray){
+  const blur = new cv.Mat(), th = new cv.Mat(), ed = new cv.Mat(), k = cv.Mat.ones(3, 3, cv.CV_8U);
+  cv.GaussianBlur(gray, blur, new cv.Size(5,5), 0);
+  cv.threshold(blur, th, 0, 255, cv.THRESH_BINARY + cv.THRESH_OTSU);
+  cv.Canny(blur, ed, 40, 120); cv.dilate(ed, ed, k);
+  const minA = PW*PH*0.08, maxA = PW*PH*0.97; let best = null, bestA = 0;
+  for (const m of [th, ed]){
+    const cs = new cv.MatVector(), hi = new cv.Mat();
+    cv.findContours(m, cs, hi, cv.RETR_LIST, cv.CHAIN_APPROX_SIMPLE);
+    for (let i=0;i<cs.size();i++){
+      const c = cs.get(i), area = cv.contourArea(c);
+      if (area > minA && area < maxA && area > bestA){
+        const ap = new cv.Mat(); cv.approxPolyDP(c, ap, 0.02 * cv.arcLength(c, true), true);
+        if (ap.rows === 4 && cv.isContourConvex(ap)){
+          const d = ap.data32S; best = [[d[0],d[1]],[d[2],d[3]],[d[4],d[5]],[d[6],d[7]]]; bestA = area;
+        }
+        ap.delete();
+      }
+      c.delete();
+    }
+    cs.delete(); hi.delete();
+  }
+  blur.delete(); th.delete(); ed.delete(); k.delete();
+  return best ? orderQuad(best) : null;
+}
+const rotArr = (a, n) => { a = a.slice(); for (let i=0;i<n;i++) a.push(a.shift()); return a; };
+
+function dimsFromQuad(q){
+  const wM = (dist(q[0],q[1]) + dist(q[3],q[2])) / 2, hM = (dist(q[0],q[3]) + dist(q[1],q[2])) / 2;
+  if (S.fmt === 'auto'){
+    const long = Math.max(wM, hM), sc = 297 / long; return [wM * sc, hM * sc];
+  }
+  const [a, b] = PAPERS[S.fmt]; return wM >= hM ? [b, a] : [a, b];
+}
+function homographyFromQuad(q, w, h){
+  const src = cv.matFromArray(4,1,cv.CV_32FC2,[0,0,w,0,w,h,0,h]);
+  const dst = cv.matFromArray(4,1,cv.CV_32FC2,q.flat());
+  const M = cv.getPerspectiveTransform(src, dst), H = Array.from(M.data64F);
+  src.delete(); dst.delete(); M.delete(); return H;
+}
+function captureStep(gray){
+  if (!S.manual && S.frame % 4 === 0){
+    const q0 = detectPaper(gray);
+    if (q0){
+      const q = rotArr(q0, S.rotIdx);
+      S.quad = S.quad ? S.quad.map((p,i) => [p[0] + (q[i][0]-p[0]) * .5, p[1] + (q[i][1]-p[1]) * .5]) : q;
+      S.detected = true;
+    } else S.detected = false;
+  }
+  if (S.quad){
+    const [w, h] = dimsFromQuad(S.quad);
+    if (Math.abs(w - S.paperW) > .5 || Math.abs(h - S.paperH) > .5){ S.paperW = w; S.paperH = h; fitScale(); if (S.sizePct === 100){ S.imgT.cx = w/2; S.imgT.cy = h/2; } }
+    S.H = homographyFromQuad(S.quad, w, h);
+  }
+  setStatus(S.quad ? (S.manual ? 'Ecken manuell' : (S.detected ? 'Papier erkannt' : 'Suche Papier … (Ecken ggf. ziehen)')) : 'Suche Papier …', S.detected || S.manual ? 'ok' : 'warn');
+}
+
+/* ---------- Ecken-Handles ---------- */
+function makeHandles(){
+  const hs = $('handles'); hs.innerHTML = '';
+  for (let i=0;i<4;i++){
+    const d = document.createElement('div'); d.className = 'handle'; d.textContent = i + 1;
+    d.addEventListener('pointerdown', e => {
+      e.preventDefault(); d.setPointerCapture(e.pointerId); S.manual = true;
+      const mv = ev => { const r = frameEl.getBoundingClientRect();
+        if (!S.quad) return;
+        S.quad[i] = [Math.max(0, Math.min(PW, (ev.clientX - r.left) / r.width * PW)), Math.max(0, Math.min(PH, (ev.clientY - r.top) / r.height * PH))]; };
+      const up = () => { d.removeEventListener('pointermove', mv); d.removeEventListener('pointerup', up); d.removeEventListener('pointercancel', up); };
+      d.addEventListener('pointermove', mv); d.addEventListener('pointerup', up); d.addEventListener('pointercancel', up);
+    });
+    hs.appendChild(d);
+  }
+}
+$('btnAuto').onclick = () => { S.manual = false; };
+$('btnRot').onclick = () => {
+  if (!S.quad) return;
+  S.rotIdx = (S.rotIdx + 1) % 4; S.quad = rotArr(S.quad, 1);
+};
+$('btnConfirm').onclick = () => {
+  if (!S.quad){ setStatus('Noch kein Papier gefunden', 'bad'); return; }
+  const [w, h] = dimsFromQuad(S.quad); S.paperW = w; S.paperH = h; fitScale();
+  S.imgT.cx = w/2; S.imgT.cy = h/2; $('sSize').value = S.sizePct;
+  S.H = homographyFromQuad(S.quad, w, h);
+  S.mode = 'draw'; S.needSeed = true; S.pts = []; S.lost = false;
+  setPanels();
+};
+$('btnRecap').onclick = () => {
+  S.mode = 'capture'; S.manual = false; S.pts = []; S.lost = false;
+  if (S.prevGray){ S.prevGray.delete(); S.prevGray = null; }
+  setPanels();
+};
+function setPanels(){
+  const cap = S.mode === 'capture';
+  $('panelCap').hidden = !cap; $('panelDraw').hidden = cap;
+  $('handles').style.display = cap ? '' : 'none';
+  if (S.mode === 'draw') $('ctrls').hidden = false;
+}
+
+/* ---------- Tracking ---------- */
+function seedFeatures(gray){
+  const eig = new cv.Mat(); cv.cornerMinEigenVal(gray, eig, 3, 3);
+  const e = eig.data32F, W = gray.cols, H = gray.rows;
+  // Suchbereich: Papier, 1.8-fach vergrößert (gleiche Ebene: Tisch um das Blatt)
+  const e2 = 1.8, cx = S.paperW/2, cy = S.paperH/2, hw = S.paperW/2*e2, hh = S.paperH/2*e2;
+  const poly = [[cx-hw,cy-hh],[cx+hw,cy-hh],[cx+hw,cy+hh],[cx-hw,cy+hh]].map(p => applyH(S.H, p[0], p[1]));
+  const mask = cv.Mat.zeros(H, W, cv.CV_8UC1);
+  const pm = cv.matFromArray(4,1,cv.CV_32SC2, poly.flat().map(Math.round));
+  cv.fillConvexPoly(mask, pm, new cv.Scalar(255)); pm.delete();
+  for (const p of S.pts) cv.circle(mask, new cv.Point(Math.round(p.x), Math.round(p.y)), 12, new cv.Scalar(0), -1);
+  let mx = 0; for (let i=0;i<e.length;i++) if (e[i] > mx) mx = e[i];
+  const cell = 14, list = [], md = mask.data;
+  for (let y0=4; y0<H-4; y0+=cell) for (let x0=4; x0<W-4; x0+=cell){
+    let bv = 0, bx = -1, by = -1;
+    for (let y=y0; y<Math.min(H-4, y0+cell); y++) for (let x=x0; x<Math.min(W-4, x0+cell); x++){
+      const i = y*W + x; if (md[i] && e[i] > bv){ bv = e[i]; bx = x; by = y; }
+    }
+    if (bx >= 0 && bv > 0.02 * mx) list.push([bv, bx, by]);
+  }
+  list.sort((a,b) => b[0]-a[0]);
+  const Hinv = inv3(S.H), room = Math.max(0, 220 - S.pts.length);
+  if (Hinv) for (const [, x, y] of list.slice(0, room)){
+    const [px, py] = applyH(Hinv, x, y); S.pts.push({x, y, px, py});
+  }
+  eig.delete(); mask.delete();
+}
+function polyOK(H){
+  const c = [[0,0],[S.paperW,0],[S.paperW,S.paperH],[0,S.paperH]].map(p => applyH(H, p[0], p[1]));
+  let sg = 0; for (let i=0;i<4;i++){
+    const a = c[i], b = c[(i+1)%4], d = c[(i+2)%4];
+    const cr = (b[0]-a[0])*(d[1]-b[1]) - (b[1]-a[1])*(d[0]-b[0]);
+    if (!isFinite(cr) || cr === 0) return false; if (sg && Math.sign(cr) !== sg) return false; sg = Math.sign(cr);
+  }
+  return true;
+}
+function swapPrev(gray){ if (S.prevGray) S.prevGray.delete(); S.prevGray = gray; }
+const crit = () => new cv.TermCriteria(cv.TermCriteria_EPS | cv.TermCriteria_COUNT, 20, 0.03);
+
+function trackStep(gray){
+  if (S.needSeed){ seedFeatures(gray); S.needSeed = false; swapPrev(gray); setStatus(S.pts.length < 12 ? 'Wenig Struktur – Untergrund mit Muster nutzen' : 'Tracking aktiv', S.pts.length < 12 ? 'warn' : 'ok'); return; }
+  if (!S.prevGray || S.pts.length < 6){ S.lost = true; setStatus('Tracking verloren – Papier neu erfassen', 'bad'); swapPrev(gray); return; }
+  const n = S.pts.length;
+  const p0 = cv.matFromArray(n,1,cv.CV_32FC2, S.pts.flatMap(p => [p.x, p.y]));
+  const p1 = new cv.Mat(), st = new cv.Mat(), er = new cv.Mat(), cr = crit();
+  cv.calcOpticalFlowPyrLK(S.prevGray, gray, p0, p1, st, er, new cv.Size(21,21), 3, cr);
+  const keep = [], a = [], b = [];
+  for (let i=0;i<n;i++){
+    const x = p1.data32F[2*i], y = p1.data32F[2*i+1];
+    if (st.data[i] && x > 2 && y > 2 && x < PW-2 && y < PH-2){
+      const p = S.pts[i]; p.x = x; p.y = y; keep.push(p); a.push(p.px, p.py); b.push(x, y);
+    }
+  }
+  p0.delete(); p1.delete(); st.delete(); er.delete();
+  let ok = false;
+  if (keep.length >= 8){
+    const A = cv.matFromArray(keep.length,1,cv.CV_32FC2,a), B = cv.matFromArray(keep.length,1,cv.CV_32FC2,b), mk = new cv.Mat();
+    const Hm = cv.findHomography(A, B, cv.RANSAC, 3, mk);
+    if (Hm && !Hm.empty() && Hm.rows === 3){
+      const H = Array.from(Hm.data64F), inl = [];
+      for (let i=0;i<keep.length;i++) if (mk.data[i]) inl.push(keep[i]);
+      if (inl.length >= 8 && polyOK(H)){ S.H = H; S.pts = inl; ok = true; }
+    }
+    if (Hm) Hm.delete(); A.delete(); B.delete(); mk.delete();
+  }
+  S.lost = !ok;
+  if (ok && (S.pts.length < 110 || S.frame % 25 === 0)) seedFeatures(gray);
+  swapPrev(gray);
+  setStatus(ok ? `Tracking aktiv (${S.pts.length} Punkte)` : 'Tracking verloren – Kamera zurück übers Papier oder neu erfassen', ok ? 'ok' : 'bad');
+}
+
+/* ---------- Anzeige ---------- */
+function imgMatrix(){
+  const t = S.imgT, c = Math.cos(t.rot*Math.PI/180), s = Math.sin(t.rot*Math.PI/180), k = t.scale, iw = S.iw, ih = S.ih;
+  return [k*c, -k*s, t.cx - k*(c*iw/2 - s*ih/2), k*s, k*c, t.cy - k*(s*iw/2 + c*ih/2), 0, 0, 1];
+}
+function render(){
+  if (!S.H || !S.iw){ ov.style.display = 'none'; $('poly').setAttribute('points', ''); return; }
+  const k = S.frameW / PW;
+  const M = mul3([k,0,0, 0,k,0, 0,0,1], mul3(S.H, imgMatrix())), n = M[8];
+  const m = M.map(v => v / n);
+  ov.style.display = 'block'; ov.style.opacity = S.opacity;
+  ov.style.transform = `matrix3d(${m[0]},${m[3]},0,${m[6]}, ${m[1]},${m[4]},0,${m[7]}, 0,0,1,0, ${m[2]},${m[5]},0,${m[8]})`;
+  const pts = [[0,0],[S.paperW,0],[S.paperW,S.paperH],[0,S.paperH]].map(p => applyH(S.H, p[0], p[1]));
+  $('poly').setAttribute('points', S.showOutline ? pts.map(p => p.join(',')).join(' ') : '');
+  if (S.mode === 'capture' && S.quad){
+    const hs = $('handles').children;
+    for (let i=0;i<4;i++){ hs[i].style.left = (S.quad[i][0] * k) + 'px'; hs[i].style.top = (S.quad[i][1] * k) + 'px'; }
+  }
+}
+function setStatus(t, cls){ const s = $('status'); if (s.textContent !== t) s.textContent = t; s.className = cls || ''; }
+
+/* ---------- Bedienung ---------- */
+$('sOp').oninput = e => { S.opacity = e.target.value / 100; $('opv').textContent = e.target.value + ' %'; render(); };
+$('sSize').oninput = e => { S.sizePct = +e.target.value; fitScale(); render(); };
+$('sRot').oninput = e => { S.imgT.rot = +e.target.value; render(); };
+$('btnReset').onclick = () => { resetImageTransform(); render(); };
+$('btnImg').onclick = () => $('file2').click();
+$('btnToggle').onclick = () => { const c = $('ctrls'); c.hidden = !c.hidden; $('btnToggle').textContent = c.hidden ? 'Regler ▸' : 'Regler ▾'; };
+$('btnOutline').onclick = e => { S.showOutline = !S.showOutline; e.target.classList.toggle('on', S.showOutline); e.target.textContent = S.showOutline ? 'Papierrahmen an' : 'Papierrahmen aus'; render(); };
+$('btnMove').onclick = e => { S.moveMode = !S.moveMode; e.target.classList.toggle('on', S.moveMode); e.target.textContent = S.moveMode ? 'Verschieben: an' : 'Bild verschieben'; };
+$('btnMode').onclick = e => {
+  S.lineMode = !S.lineMode;
+  if (S.lineMode && !S.lineURL) makeLines();
+  setImgSrc(); e.target.textContent = S.lineMode ? 'Ansicht: Linien' : 'Ansicht: Original';
+  $('rowDetail').hidden = !S.lineMode;
+};
+let dT; $('sDetail').oninput = e => { S.detail = +e.target.value; clearTimeout(dT); dT = setTimeout(makeLines, 150); };
+
+// Bild per Finger verschieben (nur im Verschieben-Modus)
+let drag = null;
+frameEl.addEventListener('pointerdown', e => {
+  if (S.mode !== 'draw' || !S.moveMode || e.target.closest('.handle')) return;
+  const Hi = inv3(S.H); if (!Hi) return;
+  drag = {id: e.pointerId, last: toPaper(e, Hi)}; frameEl.setPointerCapture(e.pointerId);
+});
+frameEl.addEventListener('pointermove', e => {
+  if (!drag || e.pointerId !== drag.id) return;
+  const Hi = inv3(S.H); if (!Hi) return;
+  const cur = toPaper(e, Hi);
+  S.imgT.cx += cur[0] - drag.last[0]; S.imgT.cy += cur[1] - drag.last[1]; drag.last = cur; render();
+});
+const endDrag = e => { if (drag && e.pointerId === drag.id) drag = null; };
+frameEl.addEventListener('pointerup', endDrag); frameEl.addEventListener('pointercancel', endDrag);
+function toPaper(e, Hi){
+  const r = frameEl.getBoundingClientRect();
+  return applyH(Hi, (e.clientX - r.left) / r.width * PW, (e.clientY - r.top) / r.height * PH);
+}
+</script>
+</body>
+</html>
